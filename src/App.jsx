@@ -179,24 +179,23 @@ const clamp = (n, min, max) => Math.min(max, Math.max(min, n));
 const round2 = (n) => Math.round((n + Number.EPSILON) * 100) / 100;
 const fmt = (n) => Number.isFinite(n) ? n.toFixed(2) : "—";
 
-const GRADES = SUBJECTS.flatMap((subject) =>
-  SUBJECT_SEEDS[subject.id].map(([date, grade, weight, lesson, topic, comment, attendance], index) => ({
-    id: `${subject.id}-${date}-${index}`,
-    subjectId: subject.id,
-    grade,
-    weight,
-    date,
-    weekday: weekdayOf(date),
-    lesson,
-    topic,
-    comment,
-    attendance,
-    quarter: date < "2026-10-26" ? "Прошлая" : "Текущая"
-  }))
-);
-
-const CURRENT_GRADES = GRADES.filter((g) => g.quarter === "Текущая");
-const PREVIOUS_GRADES = GRADES.filter((g) => g.quarter === "Прошлая");
+function buildGrades(subjectsList, seedsMap) {
+  return subjectsList.flatMap((subject) =>
+    (seedsMap[subject.id] || []).map(([date, grade, weight, lesson, topic, comment, attendance], index) => ({
+      id: `${subject.id}-${date}-${index}`,
+      subjectId: subject.id,
+      grade,
+      weight,
+      date,
+      weekday: weekdayOf(date),
+      lesson,
+      topic,
+      comment,
+      attendance,
+      quarter: date < "2026-10-26" ? "Прошлая" : "Текущая"
+    }))
+  );
+}
 
 function weightedAverage(grades, weights = null) {
   if (!grades.length) return 0;
@@ -251,7 +250,7 @@ function neededGrades(grades, target, addedWeight = 1, grade = 5, max = 100) {
   }
   return null;
 }
-function subjectStats(subjectId, grades = CURRENT_GRADES, threshold = 4.5, customWeights = null) {
+function subjectStats(subjectId, grades = [], threshold = 4.5, customWeights = null) {
   const list = grades.filter((g) => g.subjectId === subjectId);
   const avg = weightedAverage(list, customWeights);
   const sorted = [...list].sort((a, b) => a.date.localeCompare(b.date));
@@ -260,9 +259,9 @@ function subjectStats(subjectId, grades = CURRENT_GRADES, threshold = 4.5, custo
   const low = list.filter((g) => g.grade <= 3).length;
   return { list, avg, mark: finalMark(avg, threshold), recent, best, low, quality: qualityIndex(list) };
 }
-function makeInsights(grades) {
+function makeInsights(grades, subjectsList = SUBJECTS) {
   const insights = [];
-  const bySubject = SUBJECTS.map((s) => ({ subject: s, ...subjectStats(s.id, grades) }));
+  const bySubject = subjectsList.map((s) => ({ subject: s, ...subjectStats(s.id, grades) }));
   const closest = [...bySubject].filter((x) => x.avg > 0).sort((a, b) => Math.abs(4.5 - a.avg) - Math.abs(4.5 - b.avg))[0];
   if (closest) {
     const need = neededGrades(closest.list, 4.5, 1, 5);
@@ -411,9 +410,9 @@ function Donut({ grades }) {
   return <div className="flex items-center gap-5"><svg viewBox="0 0 110 110" className="h-28 w-28 -rotate-90">{counts.map((x)=>{const len=x.count/total*circumference;const el=<circle key={x.grade} cx="55" cy="55" r="42" fill="none" stroke={colors[x.grade]} strokeWidth="12" strokeDasharray={`${len} ${circumference-len}`} strokeDashoffset={-offset}/>;offset+=len;return el;})}<text x="55" y="58" textAnchor="middle" fill="currentColor" fontSize="17" fontWeight="700" transform="rotate(90 55 55)">{grades.length}</text></svg><div className="flex-1 space-y-2">{counts.map((x)=><div key={x.grade} className="flex items-center justify-between text-xs"><span className="flex items-center gap-2 text-slate-500"><i className="h-2 w-2 rounded-full" style={{background:colors[x.grade]}}/>{x.grade}</span><b className="tabular-nums text-slate-800 dark:text-slate-200">{x.count} <span className="font-normal text-slate-400">({Math.round(x.count/total*100)}%)</span></b></div>)}</div></div>;
 }
 
-function PulseTab({ grades }) {
+function PulseTab({ grades, subjectsList }) {
   const avg=weightedAverage(grades), delta=deltaLastWeek(grades), quality=qualityIndex(grades), stability=stabilityIndex(grades);
-  const insights=makeInsights(grades);
+  const insights=makeInsights(grades, subjectsList);
   const totalDays=116, passed=99, remaining=17;
   const lessonStats=[1,2,3,4,5,6,7].map((lesson)=>({label:`${lesson}-й`,value:weightedAverage(grades.filter((g)=>g.lesson===lesson))})).filter((x)=>Number.isFinite(x.value)&&x.value>0);
   const weekdayStats=["Пн","Вт","Ср","Чт","Пт","Сб"].map((day)=>({label:day,value:weightedAverage(grades.filter((g)=>g.weekday===day))})).filter((x)=>x.value>0);
@@ -483,23 +482,23 @@ function SubjectDetail({ subject, grades, threshold, onClose }) {
     </div>
   </div>;
 }
-function SubjectsTab({ grades, thresholds, onOpen }) {
+function SubjectsTab({ grades, thresholds, onOpen, subjectsList = SUBJECTS }) {
   const [sort,setSort]=useState("avg");
-  const subjects=useMemo(()=>SUBJECTS.map((s)=>({subject:s,stats:subjectStats(s.id,grades,thresholds[s.id]??4.5)})).sort((a,b)=>{
+  const subjects=useMemo(()=>subjectsList.map((s)=>({subject:s,stats:subjectStats(s.id,grades,thresholds[s.id]??4.5)})).sort((a,b)=>{
     if(sort==="risk") return Math.abs(4.5-a.stats.avg)-Math.abs(4.5-b.stats.avg);
     if(sort==="growth") return (a.stats.best??999)-(b.stats.best??999);
     if(sort==="name") return a.subject.name.localeCompare(b.subject.name,"ru");
     return b.stats.avg-a.stats.avg;
-  }),[grades,thresholds,sort]);
+  }),[grades,thresholds,sort,subjectsList]);
   return <div className="space-y-4"><div><h1 className="text-2xl font-semibold tracking-tight">Предметы</h1><p className="mt-1 text-sm text-slate-500">Детальная картина по каждой дисциплине</p></div><div className="flex gap-2 overflow-x-auto pb-1">{[{v:"avg",l:"По баллу"},{v:"risk",l:"Зона риска"},{v:"growth",l:"Точка роста"},{v:"name",l:"А–Я"}].map((x)=><button key={x.v} onClick={()=>setSort(x.v)} className={`shrink-0 rounded-full px-3 py-2 text-xs font-medium ${sort===x.v?"bg-slate-900 text-white dark:bg-white dark:text-slate-900":"bg-white text-slate-500 ring-1 ring-slate-200 dark:bg-slate-900 dark:ring-slate-800"}`}>{x.l}</button>)}</div><div className="space-y-3">{subjects.map(({subject,stats})=><SubjectCard key={subject.id} subject={subject} stats={stats} onClick={()=>onOpen(subject)}/>)}</div></div>;
 }
 
-function SimulatorTab({ grades, thresholds }) {
-  const [subjectId,setSubjectId]=useState(SUBJECTS[0].id);
+function SimulatorTab({ grades, thresholds, subjectsList = SUBJECTS }) {
+  const [subjectId,setSubjectId]=useState(subjectsList[0]?.id || "");
   const [virtual,setVirtual]=useState([]);
   const [replacements,setReplacements]=useState({});
   const [target,setTarget]=useState(4.5);
-  const subject=SUBJECTS.find((s)=>s.id===subjectId);
+  const subject=subjectsList.find((s)=>s.id===subjectId);
   const real=grades.filter((g)=>g.subjectId===subjectId);
   const adjusted=real.map((g)=>({...g,grade:replacements[g.id]??g.grade}));
   const before=weightedAverage(real), after=weightedAverage([...adjusted,...virtual]);
@@ -512,7 +511,7 @@ function SimulatorTab({ grades, thresholds }) {
   const reset=()=>{setVirtual([]);setReplacements({});};
   return <div className="space-y-4">
     <div><h1 className="text-2xl font-semibold tracking-tight">Симулятор</h1><p className="mt-1 text-sm text-slate-500">Проверь, как будущие оценки повлияют на результат</p></div>
-    <Card><label className="mb-2 block text-xs font-medium text-slate-500">Предмет</label><select value={subjectId} onChange={(e)=>{setSubjectId(e.target.value);reset();}} className="w-full rounded-xl border border-slate-200 bg-white px-3 py-3 text-sm dark:border-slate-700 dark:bg-slate-800">{SUBJECTS.map((s)=><option key={s.id} value={s.id}>{s.name}</option>)}</select></Card>
+    <Card><label className="mb-2 block text-xs font-medium text-slate-500">Предмет</label><select value={subjectId} onChange={(e)=>{setSubjectId(e.target.value);reset();}} className="w-full rounded-xl border border-slate-200 bg-white px-3 py-3 text-sm dark:border-slate-700 dark:bg-slate-800">{subjectsList.map((s)=><option key={s.id} value={s.id}>{s.name}</option>)}</select></Card>
     <div className="grid grid-cols-2 gap-3"><Card><div className="text-xs text-slate-500">Было</div><div className="mt-1 text-2xl font-semibold tabular-nums">{fmt(before)}</div><div className="text-[11px] text-slate-400">оценка {finalMark(before,thresholds[subjectId]??4.5)}</div></Card><Card><div className="text-xs text-slate-500">Станет</div><div className="mt-1 text-2xl font-semibold tabular-nums text-indigo-600">{fmt(after)}</div><div className="text-[11px] text-slate-400">оценка {finalMark(after,thresholds[subjectId]??4.5)}</div></Card></div>
     <Card><SectionTitle title="Добавить виртуальную оценку" subtitle="Нажатие мгновенно обновляет расчёт"/><div className="grid grid-cols-3 gap-2">{[ [5,1],[5,2],[5,3],[4,2],[4,1],[3,1],[3,2],[2,1],[2,2] ].map(([grade,weight])=><button key={`${grade}-${weight}`} onClick={()=>add(grade,weight)} className="rounded-xl border border-slate-200 bg-white py-3 text-sm font-semibold tabular-nums transition active:scale-95 dark:border-slate-700 dark:bg-slate-800">{grade} <span className="text-xs font-normal text-slate-400">×{weight}</span></button>)}</div></Card>
     <Card><SectionTitle title="Автоподбор на цель"/><div className="flex items-center gap-3"><select value={target} onChange={(e)=>setTarget(Number(e.target.value))} className="flex-1 rounded-xl border border-slate-200 bg-white px-3 py-3 text-sm dark:border-slate-700 dark:bg-slate-800"><option value="4">На 4.00</option><option value="4.5">На 4.50</option><option value="5">На 5.00</option></select><button onClick={autoPick} className="rounded-xl bg-slate-900 px-4 py-3 text-xs font-semibold text-white dark:bg-white dark:text-slate-900">Подобрать 5 ×1</button></div><p className="mt-2 text-[11px] text-slate-400">Добавляется минимальное целое число виртуальных пятёрок с весом ×1.</p></Card>
@@ -629,7 +628,7 @@ function Pomodoro({ onClose }) {
   </div>;
 }
 
-function ScheduleTab() {
+function ScheduleTab({ subjectsList = SUBJECTS, currentGrades = [] }) {
   const todayIndex = (new Date().getDay() + 6) % 7;
   const initialDay = WEEKDAYS[todayIndex]?.id || "Пн";
   const [day, setDay] = useState(initialDay);
@@ -650,10 +649,10 @@ function ScheduleTab() {
       <div className="mt-3 h-1.5 overflow-hidden rounded-full bg-slate-100 dark:bg-slate-800"><div className="h-full rounded-full bg-emerald-500 transition-all" style={{width:`${lessons.length?doneCount/lessons.length*100:0}%`}}/></div>
     </Card>
     <div className="space-y-3">{lessons.map((lesson,i)=>{
-      const subject=SUBJECTS.find((s)=>s.id===lesson.subjectId);
+      const subject=subjectsList.find((s)=>s.id===lesson.subjectId);
       const key=`${day}-${i}`;
       const isDone=!!completed[key];
-      const gradeDates=CURRENT_GRADES.filter((g)=>g.subjectId===lesson.subjectId).map((g)=>g.date).sort();
+      const gradeDates=currentGrades.filter((g)=>g.subjectId===lesson.subjectId).map((g)=>g.date).sort();
       const lastDate=gradeDates.at(-1);
       const daysSince=lastDate?(dateOf("2026-12-09")-dateOf(lastDate))/86400000:99;
       const risk=daysSince>=14;
@@ -672,16 +671,16 @@ function ScheduleTab() {
   </div>;
 }
 
-function SettingsTab({ thresholds, setThresholds, weights, setWeights, goal, setGoal, grades }) {
+function SettingsTab({ thresholds, setThresholds, weights, setWeights, goal, setGoal, grades, subjectsList = SUBJECTS }) {
   const avg=weightedAverage(grades);
   const [reportOpen,setReportOpen]=useState(false);
-  const [subjectThreshold,setSubjectThreshold]=useState(SUBJECTS[0].id);
+  const [subjectThreshold,setSubjectThreshold]=useState(subjectsList[0]?.id || "");
   const [globalThreshold,setGlobalThreshold]=useState("4.50");
   const [notice,setNotice]=useState("");
   const goalProgress=goal>0?clamp(avg/goal*100,0,100):0;
   const reportText=`SCHOOL PULSE · ОТЧЁТ ЗА ЧЕТВЕРТЬ\nСредневзвешенный балл: ${fmt(avg)}\nКачество знаний: ${qualityIndex(grades).toFixed(1)}%\nСтабильность: ${stabilityIndex(grades).toFixed(0)}%\nКоличество оценок: ${grades.length}\nСформировано: ${new Date().toLocaleDateString("ru-RU")}`;
   const exportCsv=()=>{
-    const rows=[["Предмет","Дата","Оценка","Вес","Тема","Комментарий","Посещаемость"],...grades.map((g)=>[SUBJECTS.find((s)=>s.id===g.subjectId)?.name,g.date,g.grade,g.weight,g.topic,g.comment,g.attendance])];
+    const rows=[["Предмет","Дата","Оценка","Вес","Тема","Комментарий","Посещаемость"],...grades.map((g)=>[subjectsList.find((s)=>s.id===g.subjectId)?.name,g.date,g.grade,g.weight,g.topic,g.comment,g.attendance])];
     const csv=rows.map((row)=>row.map((v)=>`"${String(v??"").replaceAll('"','""')}"`).join(";")).join("\n");
     const blob=new Blob(["\uFEFF"+csv],{type:"text/csv;charset=utf-8"});
     const url=URL.createObjectURL(blob);
@@ -700,8 +699,8 @@ function SettingsTab({ thresholds, setThresholds, weights, setWeights, goal, set
     <Card>
       <SectionTitle title="Порог итоговой оценки" subtitle="Общий порог и индивидуальные исключения"/>
       <label className="mb-1.5 block text-xs text-slate-500">Глобальный ориентир для пятёрки</label>
-      <div className="flex gap-2"><select value={globalThreshold} onChange={(e)=>{setGlobalThreshold(e.target.value);setThresholds((p)=>Object.fromEntries(SUBJECTS.map((s)=>[s.id,Number(e.target.value)])));}} className="flex-1 rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm dark:border-slate-700 dark:bg-slate-800"><option value="4.50">4.50</option><option value="4.60">4.60</option><option value="4.65">4.65</option><option value="4.75">4.75</option></select><button onClick={()=>setThresholds(Object.fromEntries(SUBJECTS.map((s)=>[s.id,Number(globalThreshold)])))} className="rounded-xl bg-slate-900 px-3 text-xs font-semibold text-white dark:bg-white dark:text-slate-900">Применить ко всем</button></div>
-      <div className="mt-4 grid grid-cols-[1fr_110px] gap-2"><select value={subjectThreshold} onChange={(e)=>setSubjectThreshold(e.target.value)} className="rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-xs dark:border-slate-700 dark:bg-slate-800">{SUBJECTS.map((s)=><option key={s.id} value={s.id}>{s.name}</option>)}</select><select value={thresholds[subjectThreshold]??4.5} onChange={(e)=>setThresholds((p)=>({...p,[subjectThreshold]:Number(e.target.value)}))} className="rounded-xl border border-slate-200 bg-white px-2 py-2.5 text-xs dark:border-slate-700 dark:bg-slate-800"><option value="4.5">4.50</option><option value="4.6">4.60</option><option value="4.65">4.65</option><option value="4.75">4.75</option></select></div>
+      <div className="flex gap-2"><select value={globalThreshold} onChange={(e)=>{setGlobalThreshold(e.target.value);setThresholds((p)=>Object.fromEntries(subjectsList.map((s)=>[s.id,Number(e.target.value)])));}} className="flex-1 rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm dark:border-slate-700 dark:bg-slate-800"><option value="4.50">4.50</option><option value="4.60">4.60</option><option value="4.65">4.65</option><option value="4.75">4.75</option></select><button onClick={()=>setThresholds(Object.fromEntries(subjectsList.map((s)=>[s.id,Number(globalThreshold)])))} className="rounded-xl bg-slate-900 px-3 text-xs font-semibold text-white dark:bg-white dark:text-slate-900">Применить ко всем</button></div>
+      <div className="mt-4 grid grid-cols-[1fr_110px] gap-2"><select value={subjectThreshold} onChange={(e)=>setSubjectThreshold(e.target.value)} className="rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-xs dark:border-slate-700 dark:bg-slate-800">{subjectsList.map((s)=><option key={s.id} value={s.id}>{s.name}</option>)}</select><select value={thresholds[subjectThreshold]??4.5} onChange={(e)=>setThresholds((p)=>({...p,[subjectThreshold]:Number(e.target.value)}))} className="rounded-xl border border-slate-200 bg-white px-2 py-2.5 text-xs dark:border-slate-700 dark:bg-slate-800"><option value="4.5">4.50</option><option value="4.6">4.60</option><option value="4.65">4.65</option><option value="4.75">4.75</option></select></div>
       <p className="mt-2 text-[10px] text-slate-400">Индивидуальный порог используется в прогнозе оценки выбранного предмета. Реальные школьные правила могут отличаться.</p>
     </Card>
     <Card>
@@ -743,6 +742,12 @@ export default function App() {
   const [tab,setTab]=useState("pulse");
   const [detail,setDetail]=useState(null);
   const [quarter,setQuarter]=useState("current");
+  const [imported, setImported] = useState(() => readStored("school-pulse-import-v1", null));
+  const activeSubjects = Array.isArray(imported?.subjects) && imported.subjects.length ? imported.subjects : SUBJECTS;
+  const activeSeeds = imported?.seeds && typeof imported.seeds === "object" ? imported.seeds : SUBJECT_SEEDS;
+  const allGrades = useMemo(() => buildGrades(activeSubjects, activeSeeds), [activeSubjects, activeSeeds]);
+  const currentGrades = useMemo(() => allGrades.filter((g) => g.quarter === "Текущая"), [allGrades]);
+
   const [thresholds,setThresholds]=useState(()=> {
     const defaults=Object.fromEntries(SUBJECTS.map((s)=>[s.id,s.target]));
     return {...defaults,...readStored("school-thresholds-v1", {})};
@@ -753,21 +758,51 @@ export default function App() {
   useEffect(()=>writeStored("school-weights-v1",weights),[weights]);
   useEffect(()=>writeStored("school-goal-v1",goal),[goal]);
   useEffect(()=>{if(detail)return showBack(()=>setDetail(null));},[detail,showBack]);
-  const rawGrades=quarter==="current"?CURRENT_GRADES:GRADES;
+  const rawGrades=quarter==="current"?currentGrades:allGrades;
   const grades=rawGrades.map((g)=>({...g, originalWeight:g.weight, weight:weights[String(g.weight)]??g.weight}));
+  const handleJsonUpload = (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      try {
+        const parsed = JSON.parse(String(reader.result || ""));
+        const validSubjects = Array.isArray(parsed?.subjects) && parsed.subjects.every((s) => s && typeof s.id === "string" && typeof s.name === "string");
+        const validSeeds = parsed?.seeds && typeof parsed.seeds === "object" && !Array.isArray(parsed.seeds);
+        if (!validSubjects || !validSeeds) throw new Error("invalid format");
+        writeStored("school-pulse-import-v1", parsed);
+        setImported(parsed);
+        setDetail(null);
+        setTab("pulse");
+        alert("Данные School Pulse успешно импортированы.");
+      } catch {
+        alert("Неверный формат JSON. Нужны массив subjects и объект seeds.");
+      } finally {
+        e.target.value = "";
+      }
+    };
+    reader.onerror = () => alert("Не удалось прочитать файл.");
+    reader.readAsText(file);
+  };
   const changeTab=(id)=>{haptic("light");setDetail(null);setTab(id);};
   return <div className={`${tgTheme==="dark"?"dark":""} min-h-screen bg-slate-50 text-slate-900 dark:bg-slate-950 dark:text-slate-100`}>
     <div className="mx-auto min-h-screen max-w-3xl px-4 pb-28 pt-5">
-      <header className="mb-5 flex items-center justify-between">
+      <header className="mb-5 flex items-center justify-between gap-3">
         <div><div className="flex items-center gap-2"><div className="rounded-xl bg-slate-900 p-2 text-white dark:bg-white dark:text-slate-900"><Activity size={17}/></div><span className="text-sm font-semibold tracking-tight">school<span className="text-indigo-500">pulse</span></span></div><p className="mt-2 text-xs text-slate-400">Личный учебный аналитик</p></div>
+        <div className="flex flex-wrap items-center justify-end gap-2">
+        <label className="cursor-pointer rounded-full border border-slate-200 bg-white px-3 py-1.5 text-[10px] font-medium text-slate-600 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300">
+          Импорт JSON
+          <input type="file" accept=".json,application/json" onChange={handleJsonUpload} className="hidden" />
+        </label>
         <div className="flex items-center gap-2 rounded-full border border-slate-200 bg-white p-1 dark:border-slate-800 dark:bg-slate-900"><button onClick={()=>setQuarter("current")} className={`rounded-full px-3 py-1.5 text-[10px] font-medium ${quarter==="current"?"bg-slate-900 text-white dark:bg-white dark:text-slate-900":"text-slate-500"}`}>Текущая</button><button onClick={()=>setQuarter("all")} className={`rounded-full px-3 py-1.5 text-[10px] font-medium ${quarter==="all"?"bg-slate-900 text-white dark:bg-white dark:text-slate-900":"text-slate-500"}`}>2 четверти</button></div>
+        </div>
       </header>
-      {tab==="pulse"&&<PulseTab grades={grades}/>}
-      {tab==="subjects"&&<SubjectsTab grades={grades} thresholds={thresholds} onOpen={(s)=>{haptic();setDetail(s);}}/>}
-      {tab==="simulator"&&<SimulatorTab grades={grades} thresholds={thresholds}/>}
-      {tab==="schedule"&&<ScheduleTab/>}
-      {tab==="settings"&&<SettingsTab thresholds={thresholds} setThresholds={setThresholds} weights={weights} setWeights={setWeights} goal={goal} setGoal={setGoal} grades={grades}/>}
-      <footer className="mt-6 text-center text-[10px] text-slate-400">Демонстрационные данные · расчёты обновляются мгновенно</footer>
+      {tab==="pulse"&&<PulseTab grades={grades} subjectsList={activeSubjects}/>}
+      {tab==="subjects"&&<SubjectsTab grades={grades} thresholds={thresholds} subjectsList={activeSubjects} onOpen={(s)=>{haptic();setDetail(s);}}/>}
+      {tab==="simulator"&&<SimulatorTab grades={grades} thresholds={thresholds} subjectsList={activeSubjects}/>}
+      {tab==="schedule"&&<ScheduleTab subjectsList={activeSubjects} currentGrades={currentGrades}/>}
+      {tab==="settings"&&<SettingsTab thresholds={thresholds} setThresholds={setThresholds} weights={weights} setWeights={setWeights} goal={goal} setGoal={setGoal} grades={grades} subjectsList={activeSubjects}/>}
+      <footer className="mt-6 text-center text-[10px] text-slate-400">{imported ? "Импортированные данные" : "Демонстрационные данные"} · расчёты обновляются мгновенно</footer>
     </div>
     <nav className="fixed inset-x-0 bottom-0 z-40 border-t border-slate-200/80 bg-white/95 px-2 pb-[max(env(safe-area-inset-bottom),8px)] pt-2 backdrop-blur-xl dark:border-slate-800 dark:bg-slate-950/95"><div className="mx-auto flex max-w-xl items-center justify-around">{NAV.map((item)=>{const Icon=item.icon;return <button key={item.id} onClick={()=>changeTab(item.id)} className={`flex min-w-0 flex-1 flex-col items-center gap-1 rounded-xl py-1.5 text-[10px] font-medium ${tab===item.id?"text-indigo-600 dark:text-indigo-400":"text-slate-400"}`}><Icon size={19} strokeWidth={tab===item.id?2.4:1.8}/><span>{item.label}</span></button>})}</div></nav>
     {detail&&<SubjectDetail subject={detail} grades={grades} threshold={thresholds[detail.id]??4.5} onClose={()=>setDetail(null)}/>}
